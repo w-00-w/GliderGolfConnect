@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Search, Users } from "lucide-react";
@@ -6,39 +7,20 @@ import UserCard from "@/components/UserCard";
 import { useLocation } from "wouter";
 import BottomNav from "@/components/BottomNav";
 import ThemeToggle from "@/components/ThemeToggle";
-
-// TODO: remove mock data
-const mockUsers = [
-  {
-    id: "1",
-    name: "Alex Thompson",
-    location: "Denver, CO",
-    flightHours: 320,
-    certifications: ["PPL-G", "Cross-Country"],
-  },
-  {
-    id: "2",
-    name: "Lisa Chen",
-    location: "Salt Lake City, UT",
-    flightHours: 580,
-    certifications: ["PPL-G", "Instructor", "Aerobatics"],
-  },
-  {
-    id: "3",
-    name: "Michael Porter",
-    location: "Boulder, CO",
-    flightHours: 210,
-    certifications: ["PPL-G"],
-  },
-];
+import type { User } from "@shared/schema";
 
 export default function HomePage() {
   const [, setLocation] = useLocation();
   const [searchQuery, setSearchQuery] = useState("");
 
-  const filteredUsers = mockUsers.filter((user) =>
-    user.name.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const { data: users = [], isLoading, error } = useQuery<User[]>({
+    queryKey: ["/api/users"],
+  });
+
+  const filteredUsers = users.filter((user) => {
+    const fullName = `${user.firstName || ""} ${user.lastName || ""}`.trim();
+    return fullName.toLowerCase().includes(searchQuery.toLowerCase());
+  });
 
   return (
     <div className="min-h-screen bg-background pb-20">
@@ -79,21 +61,34 @@ export default function HomePage() {
         </div>
 
         <div className="space-y-3">
-          {filteredUsers.map((user) => (
+          {isLoading && (
+            <div className="text-center py-12">
+              <p className="text-muted-foreground">Loading pilots...</p>
+            </div>
+          )}
+          {error && (
+            <div className="text-center py-12">
+              <p className="text-destructive">Failed to load pilots. Please try again.</p>
+            </div>
+          )}
+          {!isLoading && !error && filteredUsers.map((user) => (
             <UserCard
               key={user.id}
-              {...user}
+              id={user.id}
+              name={`${user.firstName || ""} ${user.lastName || ""}`.trim() || "Anonymous"}
+              avatarUrl={user.profileImageUrl ?? undefined}
+              location={user.location ?? undefined}
+              flightHours={user.flightHours || 0}
+              certifications={user.certifications || []}
               onMessage={() => {
-                console.log("Message user:", user.id);
                 setLocation(`/chat/${user.id}`);
               }}
               onViewProfile={() => {
-                console.log("View profile:", user.id);
                 setLocation(`/user/${user.id}`);
               }}
             />
           ))}
-          {filteredUsers.length === 0 && (
+          {!isLoading && !error && filteredUsers.length === 0 && (
             <div className="text-center py-12">
               <p className="text-muted-foreground">No pilots found</p>
             </div>

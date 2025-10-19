@@ -1,61 +1,78 @@
 import { useState, useRef, useEffect } from "react";
+import { useQuery, useMutation } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ArrowLeft, Send } from "lucide-react";
 import { useLocation, useRoute } from "wouter";
 import MessageBubble from "@/components/MessageBubble";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-
-// TODO: remove mock data
-const mockMessages = [
-  {
-    id: "1",
-    content: "Hey! Did you see the weather forecast for tomorrow? Looks like great soaring conditions!",
-    timestamp: new Date(Date.now() - 7200000),
-    isSent: false,
-  },
-  {
-    id: "2",
-    content: "Yes! I'm planning to fly early morning. Want to join?",
-    timestamp: new Date(Date.now() - 5400000),
-    isSent: true,
-  },
-  {
-    id: "3",
-    content: "Absolutely! I'll be at the field by 8 AM. See you there!",
-    timestamp: new Date(Date.now() - 3600000),
-    isSent: false,
-  },
-];
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { useWebSocket } from "@/lib/websocket";
+import { useAuth } from "@/hooks/useAuth";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import type { User, Message } from "@shared/schema";
 
 export default function ChatPage() {
   const [, params] = useRoute("/chat/:id");
   const [, setLocation] = useLocation();
-  const [messages, setMessages] = useState(mockMessages);
   const [newMessage, setNewMessage] = useState("");
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const { user: currentUser } = useAuth();
 
-  const otherUserName = "Mike Johnson"; // TODO: Get from params.id
+  const otherUserId = params?.id || "";
+
+  const { data: otherUser, isLoading: isLoadingUser } = useQuery<User>({
+    queryKey: ["/api/users", otherUserId],
+    enabled: !!otherUserId,
+  });
+
+  const { data: messages = [], isLoading: isLoadingMessages } = useQuery<Message[]>({
+    queryKey: ["/api/messages", otherUserId],
+    enabled: !!otherUserId,
+  });
+
+  const { lastMessage } = useWebSocket(currentUser?.id);
+
+  useEffect(() => {
+    if (lastMessage?.type === "new_message" && lastMessage.message.senderId === otherUserId) {
+      queryClient.invalidateQueries({ queryKey: ["/api/messages", otherUserId] });
+    }
+  }, [lastMessage, otherUserId]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
+  const sendMutation = useMutation({
+    mutationFn: async (content: string) => {
+      const res = await apiRequest("POST", "/api/messages", {
+        receiverId: otherUserId,
+        content,
+      });
+      return await res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/messages", otherUserId] });
+      queryClient.invalidateQueries({ queryKey: ["/api/conversations"] });
+    },
+  });
+
   const handleSend = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newMessage.trim()) return;
+    if (!newMessage.trim() || sendMutation.isPending) return;
 
-    const message = {
-      id: Date.now().toString(),
-      content: newMessage,
-      timestamp: new Date(),
-      isSent: true,
-    };
-
-    setMessages([...messages, message]);
+    sendMutation.mutate(newMessage);
     setNewMessage("");
-    console.log("Message sent:", message.content);
   };
+
+  const otherUserName = otherUser 
+    ? `${otherUser.firstName || ""} ${otherUser.lastName || ""}`.trim() || "Anonymous"
+    : "Loading...";
+
+  const initials = otherUserName
+    .split(" ")
+    .map((n) => n[0])
+    .join("")
+    .toUpperCase();
 
   return (
     <div className="flex flex-col h-screen bg-background">
@@ -70,7 +87,8 @@ export default function ChatPage() {
             <ArrowLeft className="h-5 w-5" />
           </Button>
           <Avatar className="w-10 h-10">
-            <AvatarFallback>MJ</AvatarFallback>
+            <AvatarImage src={otherUser?.profileImageUrl ?? undefined} alt={otherUserName} />
+            <AvatarFallback>{initials}</AvatarFallback>
           </Avatar>
           <div className="flex-1">
             <h1 className="font-semibold" data-testid="text-chat-name">
@@ -81,15 +99,23 @@ export default function ChatPage() {
       </header>
 
       <main className="flex-1 overflow-y-auto px-4 py-4 space-y-4 max-w-2xl mx-auto w-full">
-        {messages.map((message) => (
-          <MessageBubble
-            key={message.id}
-            content={message.content}
-            timestamp={message.timestamp}
-            isSent={message.isSent}
-            senderName={message.isSent ? undefined : otherUserName}
-          />
-        ))}
+        {isLoadingMessages && (
+          <div className="text-center py-12">
+            <p className="text-muted-foreground">Loading messages...</p>
+          </div>
+        )}
+        {!isLoadingMessages && messages.map((message) => {
+          const isSent = message.senderId === currentUser?.id;
+          return (
+            <MessageBubble
+              key={message.id}
+              content={message.content}
+              timestamp={new Date(message.createdAt!)}
+              isSent={isSent}
+              senderName={isSent ? undefined : otherUserName}
+            />
+          );
+        })}
         <div ref={messagesEndRef} />
       </main>
 
@@ -106,7 +132,12 @@ export default function ChatPage() {
             data-testid="input-message"
             className="flex-1"
           />
-          <Button type="submit" size="icon" data-testid="button-send">
+          <Button 
+            type="submit" 
+            size="icon" 
+            data-testid="button-send"
+            disabled={sendMutation.isPending}
+          >
             <Send className="h-5 w-5" />
           </Button>
         </form>

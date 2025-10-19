@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useQuery, useMutation } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Plus } from "lucide-react";
 import FlightLogCard from "@/components/FlightLogCard";
@@ -14,37 +15,11 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-
-// TODO: remove mock data
-const mockFlightLogs = [
-  {
-    id: "1",
-    date: new Date(2025, 9, 15),
-    duration: 145,
-    location: "Boulder Municipal Airport",
-    gliderType: "ASW 28",
-    notes: "Great thermal conditions today. Reached 12,000 ft and had a smooth cross-country flight to the ridge.",
-  },
-  {
-    id: "2",
-    date: new Date(2025, 9, 12),
-    duration: 90,
-    location: "Gliderport West",
-    gliderType: "ASW 28",
-    notes: "Morning flight, light winds.",
-  },
-  {
-    id: "3",
-    date: new Date(2025, 9, 8),
-    duration: 120,
-    location: "Boulder Municipal Airport",
-    gliderType: "ASW 28",
-    notes: "Practice session focusing on landing patterns.",
-  },
-];
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import type { FlightLog } from "@shared/schema";
+import { useToast } from "@/hooks/use-toast";
 
 export default function FlightLogsPage() {
-  const [logs, setLogs] = useState(mockFlightLogs);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [formData, setFormData] = useState({
     date: "",
@@ -53,21 +28,64 @@ export default function FlightLogsPage() {
     gliderType: "",
     notes: "",
   });
+  const { toast } = useToast();
+
+  const { data: logs = [], isLoading, error } = useQuery<FlightLog[]>({
+    queryKey: ["/api/flight-logs"],
+  });
+
+  const createMutation = useMutation({
+    mutationFn: async (data: typeof formData) => {
+      const res = await apiRequest("POST", "/api/flight-logs", {
+        date: new Date(data.date).toISOString(),
+        duration: parseInt(data.duration),
+        location: data.location,
+        gliderType: data.gliderType,
+        notes: data.notes || undefined,
+      });
+      return await res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/flight-logs"] });
+      setFormData({ date: "", duration: "", location: "", gliderType: "", notes: "" });
+      setIsDialogOpen(false);
+      toast({
+        title: "Flight log created",
+        description: "Your flight has been logged successfully.",
+      });
+    },
+    onError: () => {
+      toast({
+        title: "Error",
+        description: "Failed to create flight log. Please try again.",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: async (id: string) => {
+      await apiRequest("DELETE", `/api/flight-logs/${id}`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/flight-logs"] });
+      toast({
+        title: "Flight log deleted",
+        description: "The flight log has been removed.",
+      });
+    },
+    onError: () => {
+      toast({
+        title: "Error",
+        description: "Failed to delete flight log. Please try again.",
+        variant: "destructive",
+      });
+    },
+  });
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const newLog = {
-      id: Date.now().toString(),
-      date: new Date(formData.date),
-      duration: parseInt(formData.duration),
-      location: formData.location,
-      gliderType: formData.gliderType,
-      notes: formData.notes,
-    };
-    setLogs([newLog, ...logs]);
-    setFormData({ date: "", duration: "", location: "", gliderType: "", notes: "" });
-    setIsDialogOpen(false);
-    console.log("Flight log added:", newLog);
+    createMutation.mutate(formData);
   };
 
   return (
@@ -143,8 +161,13 @@ export default function FlightLogsPage() {
                       rows={3}
                     />
                   </div>
-                  <Button type="submit" className="w-full" data-testid="button-save-flight">
-                    Save Flight Log
+                  <Button 
+                    type="submit" 
+                    className="w-full" 
+                    data-testid="button-save-flight"
+                    disabled={createMutation.isPending}
+                  >
+                    {createMutation.isPending ? "Saving..." : "Save Flight Log"}
                   </Button>
                 </form>
               </DialogContent>
@@ -155,14 +178,29 @@ export default function FlightLogsPage() {
       </header>
 
       <main className="max-w-2xl mx-auto px-4 py-6 space-y-3">
-        {logs.map((log) => (
+        {isLoading && (
+          <div className="text-center py-12">
+            <p className="text-muted-foreground">Loading flight logs...</p>
+          </div>
+        )}
+        {error && (
+          <div className="text-center py-12">
+            <p className="text-destructive">Failed to load flight logs. Please try again.</p>
+          </div>
+        )}
+        {!isLoading && !error && logs.map((log) => (
           <FlightLogCard
             key={log.id}
-            {...log}
-            onClick={() => console.log("View flight log:", log.id)}
+            id={log.id}
+            date={new Date(log.date)}
+            duration={log.duration}
+            location={log.location}
+            gliderType={log.gliderType}
+            notes={log.notes || undefined}
+            onClick={() => deleteMutation.mutate(log.id)}
           />
         ))}
-        {logs.length === 0 && (
+        {!isLoading && !error && logs.length === 0 && (
           <div className="text-center py-12">
             <p className="text-muted-foreground mb-4">No flight logs yet</p>
             <Button onClick={() => setIsDialogOpen(true)}>

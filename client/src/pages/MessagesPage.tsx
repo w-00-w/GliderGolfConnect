@@ -1,43 +1,31 @@
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Input } from "@/components/ui/input";
 import { Search } from "lucide-react";
 import ConversationCard from "@/components/ConversationCard";
 import { useLocation } from "wouter";
 import BottomNav from "@/components/BottomNav";
 import ThemeToggle from "@/components/ThemeToggle";
+import type { User, Message } from "@shared/schema";
 
-// TODO: remove mock data
-const mockConversations = [
-  {
-    id: "1",
-    name: "Mike Johnson",
-    lastMessage: "See you at the field tomorrow!",
-    timestamp: new Date(Date.now() - 3600000),
-    unreadCount: 2,
-  },
-  {
-    id: "2",
-    name: "Emma Davis",
-    lastMessage: "Thanks for the tips on thermals yesterday",
-    timestamp: new Date(Date.now() - 86400000),
-    unreadCount: 0,
-  },
-  {
-    id: "3",
-    name: "Alex Thompson",
-    lastMessage: "Did you see the forecast for this weekend?",
-    timestamp: new Date(Date.now() - 172800000),
-    unreadCount: 0,
-  },
-];
+interface Conversation {
+  otherUser: User;
+  lastMessage: Message;
+  unreadCount: number;
+}
 
 export default function MessagesPage() {
   const [, setLocation] = useLocation();
   const [searchQuery, setSearchQuery] = useState("");
 
-  const filteredConversations = mockConversations.filter((conv) =>
-    conv.name.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const { data: conversations = [], isLoading, error } = useQuery<Conversation[]>({
+    queryKey: ["/api/conversations"],
+  });
+
+  const filteredConversations = conversations.filter((conv) => {
+    const fullName = `${conv.otherUser.firstName || ""} ${conv.otherUser.lastName || ""}`.trim();
+    return fullName.toLowerCase().includes(searchQuery.toLowerCase());
+  });
 
   return (
     <div className="min-h-screen bg-background pb-20">
@@ -61,14 +49,29 @@ export default function MessagesPage() {
         </div>
 
         <div className="space-y-2">
-          {filteredConversations.map((conversation) => (
+          {isLoading && (
+            <div className="text-center py-12">
+              <p className="text-muted-foreground">Loading conversations...</p>
+            </div>
+          )}
+          {error && (
+            <div className="text-center py-12">
+              <p className="text-destructive">Failed to load conversations. Please try again.</p>
+            </div>
+          )}
+          {!isLoading && !error && filteredConversations.map((conv) => (
             <ConversationCard
-              key={conversation.id}
-              {...conversation}
-              onClick={() => setLocation(`/chat/${conversation.id}`)}
+              key={conv.otherUser.id}
+              id={conv.otherUser.id}
+              name={`${conv.otherUser.firstName || ""} ${conv.otherUser.lastName || ""}`.trim() || "Anonymous"}
+              avatarUrl={conv.otherUser.profileImageUrl ?? undefined}
+              lastMessage={conv.lastMessage.content}
+              timestamp={new Date(conv.lastMessage.createdAt!)}
+              unreadCount={conv.unreadCount}
+              onClick={() => setLocation(`/chat/${conv.otherUser.id}`)}
             />
           ))}
-          {filteredConversations.length === 0 && (
+          {!isLoading && !error && filteredConversations.length === 0 && (
             <div className="text-center py-12">
               <p className="text-muted-foreground">No conversations found</p>
             </div>
